@@ -153,8 +153,11 @@ def extract_required_file_paths(text: str) -> List[str]:
     text = str(text or "")
     found: List[str] = []
     seen: set = set()
+    # A leading dot that starts the token belongs to the path (``.github/``);
+    # P48-ARCH-04: ``\b`` alone dropped it and named a different file.
     for m in re.finditer(
-        r"\b([a-zA-Z_][a-zA-Z0-9_]*/[a-zA-Z_][a-zA-Z0-9_./]*\.[a-zA-Z0-9_]+)\b",
+        r"((?:(?<![\w./])\.)?\b[a-zA-Z_][a-zA-Z0-9_]*/[a-zA-Z_][a-zA-Z0-9_./]*"
+        r"\.[a-zA-Z0-9_]+)\b",
         text,
     ):
         path = m.group(1)

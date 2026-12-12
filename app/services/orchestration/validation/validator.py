@@ -27,6 +27,7 @@ from app.services.orchestration.operations.file_ops_contract import (
     classify_replace_operation,
     normalize_file_op_shape,
     operation_has_file_op_path,
+    strip_current_directory_prefix,
     validate_file_op_shape,
 )
 from app.services.orchestration.workflow_profiles import (
@@ -477,20 +478,36 @@ def _expected_file_attribution(
     }
 
 
+def _workspace_file_identity(value: Any) -> str:
+    """Workspace-relative identity for a filesystem check; ``""`` when invalid.
+
+    P48-ARCH-04: only a literal ``./`` prefix is removed, so ``.env`` keeps its
+    name, and an absolute or parent path identifies no workspace file instead
+    of becoming a different one.
+    """
+
+    text = strip_current_directory_prefix(str(value or "").strip().replace("\\", "/"))
+    if text.startswith("/") or ".." in text.split("/"):
+        return ""
+    return text
+
+
 def _plan_target_paths(plan: List[Dict[str, Any]]) -> list[str]:
     paths: list[str] = []
     seen: set[str] = set()
     for step in plan or []:
         for value in step.get("expected_files") or []:
-            normalized = str(value or "").strip().replace("\\", "/").lstrip("./")
+            normalized = strip_current_directory_prefix(
+                str(value or "").strip().replace("\\", "/")
+            )
             if normalized and normalized not in seen:
                 seen.add(normalized)
                 paths.append(normalized)
         for operation in step.get("ops") or []:
             if not isinstance(operation, dict):
                 continue
-            normalized = (
-                str(operation.get("path") or "").strip().replace("\\", "/").lstrip("./")
+            normalized = strip_current_directory_prefix(
+                str(operation.get("path") or "").strip().replace("\\", "/")
             )
             if normalized and normalized not in seen:
                 seen.add(normalized)
@@ -520,7 +537,9 @@ def _explicit_task_scope_paths(*values: Any) -> set[str]:
                 # "ids differ only by case." must not scope later paths.
                 body = re.split(r"\.(?=\s|$)", body, maxsplit=1)[0]
             scope_paths.update(extract_required_file_paths(body))
-    return {path.replace("\\", "/").lstrip("./") for path in scope_paths}
+    return {
+        strip_current_directory_prefix(path.replace("\\", "/")) for path in scope_paths
+    }
 
 
 def _whole_file_replacement_intent(operation: Mapping[str, Any]) -> bool:
@@ -673,11 +692,8 @@ def _plan_creation_authorized_paths(
                 "create_file",
                 "append_file",
             }:
-                path = (
-                    str(operation.get("path") or "")
-                    .strip()
-                    .replace("\\", "/")
-                    .lstrip("./")
+                path = strip_current_directory_prefix(
+                    str(operation.get("path") or "").strip().replace("\\", "/")
                 )
                 if path:
                     paths.add(path)
@@ -728,7 +744,9 @@ def _create_only_plan_violations(
     """Find plan operations that mutate baseline-existing project state."""
 
     baseline_existing_paths = {
-        str(getattr(item, "relative_path", "")).replace("\\", "/").lstrip("./")
+        strip_current_directory_prefix(
+            str(getattr(item, "relative_path", "")).replace("\\", "/")
+        )
         for item in (getattr(source_materialization, "files", ()) or ())
         if getattr(item, "status", None) == SOURCE_STATUS_EXISTING
     }
@@ -1032,8 +1050,8 @@ def _source_operation_contract_issues(
             op_name = str(operation.get("op") or "").strip()
             if op_name not in {"write_file", "append_file", "replace_in_file"}:
                 continue
-            relative_path = (
-                str(operation.get("path") or "").strip().replace("\\", "/").lstrip("./")
+            relative_path = strip_current_directory_prefix(
+                str(operation.get("path") or "").strip().replace("\\", "/")
             )
             if not relative_path:
                 continue
@@ -1043,7 +1061,9 @@ def _source_operation_contract_issues(
                 if record is None:
                     content = operation.get("content")
                     expected_in_step = relative_path in {
-                        str(value or "").strip().replace("\\", "/").lstrip("./")
+                        strip_current_directory_prefix(
+                            str(value or "").strip().replace("\\", "/")
+                        )
                         for value in step.get("expected_files") or []
                     }
                     if (
@@ -1781,7 +1801,7 @@ class ValidatorService:
         value = str(path_text or "").strip()
         if value.endswith(" (deleted)"):
             value = value[: -len(" (deleted)")].strip()
-        return value.lstrip("./")
+        return _workspace_file_identity(value)
 
     @staticmethod
     def _task_looks_like_mutation_task(
@@ -1826,7 +1846,9 @@ class ValidatorService:
         seen = set()
 
         def add(path_text: Any) -> None:
-            normalized = str(path_text or "").strip().rstrip("/").lstrip("./")
+            normalized = _workspace_file_identity(
+                str(path_text or "").strip().rstrip("/")
+            )
             if not normalized or normalized in seen:
                 return
             if Path(normalized).suffix.lower() in SOURCE_EXTENSIONS:
@@ -2020,7 +2042,9 @@ class ValidatorService:
         files: set[str] = set()
         for step in plan:
             for raw_path in step.get("expected_files", []) or []:
-                path = str(raw_path or "").strip().rstrip("/").lstrip("./")
+                path = strip_current_directory_prefix(
+                    str(raw_path or "").strip().rstrip("/")
+                )
                 if path:
                     files.add(path)
         return files
@@ -2114,7 +2138,7 @@ class ValidatorService:
             )
             plan_creation_paths = _plan_creation_authorized_paths(plan)
             mentioned_paths = {
-                str(path).replace("\\", "/").lstrip("./")
+                strip_current_directory_prefix(str(path).replace("\\", "/"))
                 for path in extract_required_file_paths(task_text_for_source)
             }
             if re.search(
@@ -2451,7 +2475,9 @@ class ValidatorService:
                 )
 
             missing_alleged_existing_paths = {
-                str(getattr(item, "relative_path", "")).replace("\\", "/").lstrip("./")
+                strip_current_directory_prefix(
+                    str(getattr(item, "relative_path", "")).replace("\\", "/")
+                )
                 for item in (getattr(source_materialization, "files", ()) or ())
                 if getattr(item, "status", None) != SOURCE_STATUS_EXISTING
                 and getattr(item, "status", None) != SOURCE_STATUS_NEW
@@ -2479,11 +2505,8 @@ class ValidatorService:
                             "replace_in_file",
                         }:
                             continue
-                        relative_path = (
-                            str(operation.get("path") or "")
-                            .strip()
-                            .replace("\\", "/")
-                            .lstrip("./")
+                        relative_path = strip_current_directory_prefix(
+                            str(operation.get("path") or "").strip().replace("\\", "/")
                         )
                         if (
                             relative_path in missing_alleged_existing_paths
@@ -2527,11 +2550,8 @@ class ValidatorService:
                         "create_file",
                     }:
                         continue
-                    relative_path = (
-                        str(operation.get("path") or "")
-                        .strip()
-                        .replace("\\", "/")
-                        .lstrip("./")
+                    relative_path = strip_current_directory_prefix(
+                        str(operation.get("path") or "").strip().replace("\\", "/")
                     )
                     if relative_path and relative_path not in declared_expected_files:
                         create_only_violations.append(

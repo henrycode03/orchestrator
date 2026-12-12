@@ -18,6 +18,7 @@ from app.services.orchestration.operations.file_ops_contract import (
     SUPPORTED_FILE_OPS,
     expected_file_op_keys,
     normalize_file_op_shape,
+    strip_current_directory_prefix,
 )
 from app.services.orchestration.validation.path_authority import (
     AcceptedPathAuthority,
@@ -876,7 +877,10 @@ def detect_scope_violations(
     callers outside the accepted-plan execution path.
     """
     if accepted_path_authority is None:
-        allowed = {Path(str(f).lstrip("./")).as_posix() for f in (expected_files or [])}
+        allowed = {
+            Path(strip_current_directory_prefix(f)).as_posix()
+            for f in (expected_files or [])
+        }
     else:
         allowed = {
             grant.path.value
@@ -891,8 +895,9 @@ def detect_scope_violations(
     post_checksum = compute_workspace_checksum(project_dir)
     violations: List[str] = []
     for rel_path, checksum in post_checksum.items():
-        normalized = rel_path.lstrip("./")
-        if normalized in allowed:
+        # Observed paths are already workspace-relative POSIX identities; the
+        # APA keeps ``.env``/``.github`` names, so no stripping (P48-ARCH-04).
+        if rel_path in allowed:
             continue
         if _is_scope_noise(rel_path):
             continue

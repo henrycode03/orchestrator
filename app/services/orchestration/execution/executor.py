@@ -15,6 +15,7 @@ from app.models import LogEntry
 from app.services.orchestration.operations.file_ops_contract import (
     CONTENT_FILE_OPS,
     SUPPORTED_FILE_OPS,
+    strip_current_directory_prefix,
 )
 from app.services.orchestration.execution.structured_op_repair import (
     AttemptAppendedTest,
@@ -625,7 +626,7 @@ class ExecutorService:
         semantic_artifacts: List[Dict[str, Any]] = []
         normalized_project_dir = project_dir.resolve()
         generated_test_paths = {
-            str(path).strip().replace("\\", "/").lstrip("./")
+            strip_current_directory_prefix(str(path).strip().replace("\\", "/"))
             for path in debug_repair_generated_test_paths or ()
             if str(path).strip()
         }

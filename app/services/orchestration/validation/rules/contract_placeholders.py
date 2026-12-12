@@ -14,6 +14,10 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List
 
+from app.services.orchestration.operations.file_ops_contract import (
+    strip_current_directory_prefix,
+)
+
 from ..placeholder_policy import path_allows_placeholder_fixture_content
 
 PLAN_STRUCTURAL_PLACEHOLDER_MARKER_PATTERN = re.compile(
@@ -198,24 +202,25 @@ def _plan_materialized_file_targets(plan: List[Dict[str, Any]]) -> set[str]:
                 "append_file",
                 "replace_in_file",
             }:
-                path = str(operation.get("path") or "").strip().rstrip("/").lstrip("./")
+                path = strip_current_directory_prefix(
+                    str(operation.get("path") or "").strip().rstrip("/")
+                )
                 if path:
                     files.add(path)
         top_level_op = str(
             step.get("op") or step.get("step") or step.get("type") or ""
         ).strip()
         if top_level_op in {"create_file", "write_file", "write", "append_file"}:
-            path = (
-                str(step.get("path") or step.get("file") or "")
-                .strip()
-                .rstrip("/")
-                .lstrip("./")
+            path = strip_current_directory_prefix(
+                str(step.get("path") or step.get("file") or "").strip().rstrip("/")
             )
             if path:
                 files.add(path)
         for command in step.get("commands", []) or []:
             for target in _command_write_targets(str(command or "")):
-                path = str(target or "").strip().rstrip("/").lstrip("./")
+                path = strip_current_directory_prefix(
+                    str(target or "").strip().rstrip("/")
+                )
                 if path:
                     files.add(path)
     return files

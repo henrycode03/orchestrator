@@ -21,6 +21,9 @@ from app.services.orchestration.diagnostics.debug_feedback import (
     debug_repair_source_path,
 )
 from app.services.orchestration.execution.runtime import workspace_snapshot_key
+from app.services.orchestration.operations.file_ops_contract import (
+    strip_current_directory_prefix,
+)
 from app.services.orchestration.execution.structured_op_repair import (
     AttemptAppendedTest,
 )
@@ -345,9 +348,11 @@ def _safe_relative_op_path(path_value: Any) -> Optional[str]:
     raw_path = str(path_value or "").strip().replace("\\", "/")
     if not raw_path:
         return None
-    relative = raw_path.lstrip("./")
+    # Only a literal ``./`` prefix is dropped, so ``../x`` and ``/x`` stay
+    # invalid instead of becoming ``x`` and ``.env`` keeps its name.
+    relative = strip_current_directory_prefix(raw_path)
     path = Path(relative)
-    if path.is_absolute() or ".." in path.parts:
+    if not relative or path.is_absolute() or ".." in path.parts:
         return None
     return relative
 
@@ -403,7 +408,7 @@ def _debug_repair_attempt_binding(
 
     try:
         protected_acceptance = {
-            str(path).strip().replace("\\", "/").lstrip("./")
+            strip_current_directory_prefix(str(path).strip().replace("\\", "/"))
             for path in _independent_acceptance_file_paths(
                 str(getattr(orchestration_state, "task_description", "") or "")
             )
@@ -515,7 +520,7 @@ def derive_bounded_debug_repair_generated_test_paths(
         if changed_files is None and isinstance(result, dict):
             changed_files = result.get("files_changed")
         changed = {
-            str(path).strip().replace("\\", "/").lstrip("./")
+            strip_current_directory_prefix(str(path).strip().replace("\\", "/"))
             for path in (changed_files or [])
             if str(path).strip()
         }

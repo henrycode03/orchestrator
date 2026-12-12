@@ -139,6 +139,9 @@ from app.services.orchestration.types import (
     classify_failure_root_cause,
 )
 from app.services.orchestration.validation.validator import ValidatorService
+from app.services.orchestration.operations.file_ops_contract import (
+    strip_current_directory_prefix,
+)
 from app.services.orchestration.validation.path_authority import (
     GrantClass,
     PathAuthorityError,
@@ -220,7 +223,7 @@ def _creation_authorized_files_from_structured_ops(
     """Record only files actually created under an accepted creation grant."""
 
     changed = {
-        str(path).strip().replace("\\", "/").lstrip("./")
+        strip_current_directory_prefix(str(path).strip().replace("\\", "/"))
         for path in files_changed or []
         if str(path).strip()
     }

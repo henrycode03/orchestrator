@@ -417,7 +417,8 @@ def test_guard_identity_unit_cases(tmp_path):
     )
     # Guarded paths are exactly the workspace paths the stale check resolves
     # (``_safe_relative_op_path``); traversal never becomes a guarded path.
-    assert paths == ["src/demo.py", "src/new.py", "abs/escape.py"]
+    # P48-ARCH-04: neither does an absolute path (it once became abs/escape.py).
+    assert paths == ["src/demo.py", "src/new.py"]
 
     before = bounded_debug_repair_target_identities(tmp_path, paths)
     # Unchanged (including a target missing both times) permits validation.
