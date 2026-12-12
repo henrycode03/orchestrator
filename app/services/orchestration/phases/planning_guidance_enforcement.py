@@ -1,6 +1,6 @@
 """HG-P2b guidance enforcement hook for the planning loop.
 
-Extracted from planning_flow.py to keep that file under the 2600-line gate.
+Extracted from planning_flow.py (under the Phase 10T line gate, retired by P48-ARCH-05).
 Called once per planning iteration, before ValidatorService.validate_plan().
 """
 

@@ -773,6 +773,37 @@ def map_import_roots_to_distributions(
     return result
 
 
+_LOCAL_TOPOLOGY_KEYS = frozenset({"local_modules", "local_edges"})
+_REVIEWED_SITE_LISTS = ("dynamic_imports", "external_command_sites")
+
+
+def import_graph_review_surface(graph: Mapping[str, Any]) -> dict[str, Any]:
+    """The graph facts a Worker source change must keep current and reviewed.
+
+    P48-ARCH-05: roots, third-party and standard-library imports, dynamic-import
+    sites and external-command sites. Internal topology (``local_modules`` and
+    ``local_edges``) is left out: no dependency decision reads it from the
+    committed graph, dynamic targets are checked against a fresh graph by
+    ``validate_reviewed_dependency_contract``, and the approval packet refuses
+    a committed graph that is not byte-identical to a fresh one. Site order
+    follows source locations, so sites are compared as multisets.
+    """
+
+    def ordered(rows: Any) -> list[Any]:
+        return sorted(rows or [], key=canonical_json_bytes)
+
+    surface = {
+        key: value for key, value in graph.items() if key not in _LOCAL_TOPOLOGY_KEYS
+    }
+    surface["third_party_imports"] = {
+        name: ordered(rows)
+        for name, rows in dict(graph.get("third_party_imports") or {}).items()
+    }
+    for key in _REVIEWED_SITE_LISTS:
+        surface[key] = ordered(graph.get(key))
+    return surface
+
+
 def validate_reviewed_dependency_contract(
     graph: ImportGraph,
     classification: Mapping[str, Any],
@@ -780,9 +811,9 @@ def validate_reviewed_dependency_contract(
 ) -> None:
     """Check a generated graph against the independently reviewed policy.
 
-    The committed graph remains the independently reviewable observation of
-    local edges, dynamic imports, and external-command sites. This contract
-    lets verification generate the current graph directly and use the
+    The committed graph keeps the reviewed dynamic-import and external-command
+    observations (``import_graph_review_surface``). This contract lets
+    verification generate the current graph directly and use the
     classification document only for the reviewed dependency decisions, so a
     source-observation change does not mechanically rewrite every policy
     consumer.

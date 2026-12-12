@@ -18,12 +18,28 @@ and fail-closed.
 
 Verification generates a fresh import graph with
 `validate_reviewed_dependency_contract()` and evaluates it against the
-independently reviewed classification and proposed Worker requirements. The
-committed import graph remains the exact-byte review record for local edges,
-dynamic-import observations, and external-command observations, but its
+independently reviewed classification and proposed Worker requirements. Its
 digest is not repeated in the classification or metadata-resolution input
 chain. The metadata resolver binds only its actual resolution inputs and the
 resolution-input document itself.
+
+Ownership of the committed `worker-import-graph.json` (P48-ARCH-05):
+
+- Every change must keep its review surface current
+  (`import_graph_review_surface()`): Celery roots, third-party and
+  standard-library imports, dynamic-import sites and external-command sites.
+  A change there fails the Phase 39 tests until the graph is regenerated and
+  the difference reviewed.
+- Internal topology (`local_modules`, `local_edges`) is not required to be
+  current between reviews. No dependency decision reads it from the committed
+  file, and dynamic-import targets are checked against a fresh graph.
+- `runtime_resolution_approval_packet` regenerates the graph and refuses a
+  committed graph that is not byte-identical (`import_graph_stale`). Before
+  building or validating a current approval packet, regenerate the graph:
+
+  ```bash
+  venv/bin/python3 -c "from pathlib import Path; from scripts.maintenance.phase39_p0b.worker_dependency_resolution import build_import_graph, canonical_json_bytes; Path('scripts/maintenance/phase39_p0b/worker-import-graph.json').write_bytes(canonical_json_bytes(build_import_graph(Path('.')).as_dict()))"
+  ```
 
 `runtime-resolution-approval-packet.json`,
 `worker-runtime-resolution-evidence-ledger.json`, and

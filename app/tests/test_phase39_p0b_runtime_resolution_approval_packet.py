@@ -49,6 +49,8 @@ class RuntimeResolutionApprovalPacketTests(unittest.TestCase):
             target = root / relative_path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPOSITORY_ROOT / relative_path, target)
+        # The packet regenerates the import graph from the Worker source.
+        (root / "app").symlink_to(REPOSITORY_ROOT / "app", target_is_directory=True)
         return temporary, root
 
     def test_worker_source_digest_consistency(self) -> None:
@@ -112,10 +114,37 @@ class RuntimeResolutionApprovalPacketTests(unittest.TestCase):
             value = json.loads(path.read_text())
             value["autodiscovery_candidates"].append("app.tasks.unapproved")
             path.write_bytes(canonical_json_bytes(value))
-            with self.assertRaisesRegex(
-                ApprovalPacketError, "packet_source_binding_mismatch:import_graph"
-            ):
+            # P48-ARCH-05: a graph that is not the current Worker graph is
+            # refused before its digest is compared.
+            with self.assertRaisesRegex(ApprovalPacketError, "import_graph_stale"):
                 validate_packet(generated, repository_root=root)
+        # A packet bound to an earlier graph does not validate against today's.
+        earlier = copy.deepcopy(generated)
+        earlier["source_bindings"]["import_graph"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(
+            ApprovalPacketError, "packet_source_binding_mismatch:import_graph"
+        ):
+            validate_packet(_rehash(earlier), repository_root=REPOSITORY_ROOT)
+
+    def test_stale_import_graph_is_refused_at_the_review_boundary(self) -> None:
+        relative = SOURCE_PATHS["import_graph"]
+        generated = build_packet(REPOSITORY_ROOT)
+        temporary, root = self._copy_sources()
+        with temporary:
+            path = root / relative
+            value = json.loads(path.read_text())
+            # Only internal topology is stale: ordinary CI accepts this graph,
+            # the approval packet must not.
+            module = sorted(value["local_edges"])[0]
+            value["local_edges"][module] = value["local_edges"][module][:-1]
+            path.write_bytes(canonical_json_bytes(value))
+            with self.assertRaisesRegex(ApprovalPacketError, "import_graph_stale"):
+                build_packet(root)
+            with self.assertRaisesRegex(ApprovalPacketError, "import_graph_stale"):
+                validate_packet(generated, repository_root=root)
+            shutil.copyfile(REPOSITORY_ROOT / relative, path)
+            self.assertEqual(build_packet(root), generated)
+            validate_packet(generated, repository_root=root)
 
     def test_resolution_input_digest_consistency(self) -> None:
         relative = SOURCE_PATHS["resolution_inputs"]

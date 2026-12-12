@@ -18,6 +18,7 @@ from scripts.maintenance.phase39_p0b.worker_dependency_resolution import (
     canonical_json_bytes,
     discover_worker_roots,
     evaluate_target_marker,
+    import_graph_review_surface,
     map_import_roots_to_distributions,
     parse_requirement_source,
     semantic_digest_for_requirements,
@@ -276,6 +277,127 @@ class WorkerDependencyResolutionTests(unittest.TestCase):
                 (PHASE39_ROOT / "worker-requirements.in").read_bytes(),
             )
 
+    def _graph_with(self, worker_source: str, files: dict | None = None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._fixture(root)
+            (root / "app/tasks/worker.py").write_text(worker_source, encoding="utf-8")
+            for name, text in (files or {}).items():
+                (root / name).write_text(text, encoding="utf-8")
+            return build_import_graph(root)
+
+    def _validate(self, graph, classification=None, requirements=None) -> None:
+        validate_reviewed_dependency_contract(
+            graph,
+            classification
+            or json.loads(
+                (PHASE39_ROOT / "worker-dependency-classification.json").read_bytes()
+            ),
+            requirements or (PHASE39_ROOT / "worker-requirements.in").read_bytes(),
+        )
+
+    def test_review_surface_ignores_internal_topology_only(self) -> None:
+        base = self._graph_with("from app.tasks.worker_support import run_task\n")
+        internal = self._graph_with(
+            "from app.tasks.worker_support import run_task\n"
+            "from app.tasks.extra import value\n",
+            {"app/tasks/extra.py": "value = 1\n"},
+        )
+        self.assertNotEqual(base.as_dict(), internal.as_dict())
+        self.assertEqual(
+            import_graph_review_surface(base.as_dict()),
+            import_graph_review_surface(internal.as_dict()),
+        )
+        self._validate(internal)
+
+    def test_review_surface_reports_command_dependency_and_dynamic_changes(
+        self,
+    ) -> None:
+        base = import_graph_review_surface(
+            self._graph_with(
+                "from app.tasks.worker_support import run_task\n"
+            ).as_dict()
+        )
+        for source in (
+            "import subprocess\nsubprocess.run(['git', 'status'], check=False)\n",
+            "import subprocess\nsubprocess.Popen(['rg', 'x'])\n",
+            "import httpx\n",
+            "import importlib\nimportlib.import_module('app.tasks.maintenance')\n",
+            "import json\n",
+        ):
+            with self.subTest(source=source):
+                changed = self._graph_with(
+                    "from app.tasks.worker_support import run_task\n" + source
+                )
+                self.assertNotEqual(
+                    import_graph_review_surface(changed.as_dict()), base
+                )
+
+    def test_review_surface_detects_a_changed_external_command(self) -> None:
+        # The graph records the call and a literal executable name.
+        git = self._graph_with("import shutil\nshutil.which('git')\n")
+        rm = self._graph_with("import shutil\nshutil.which('rm')\n")
+        self.assertNotEqual(
+            import_graph_review_surface(git.as_dict()),
+            import_graph_review_surface(rm.as_dict()),
+        )
+
+    def test_excluded_dependency_becoming_reachable_fails_closed(self) -> None:
+        # The reviewed exclusions (requests, pytest, ...) have no Worker import
+        # mapping, so a reachable import of one is refused as unmapped.
+        with self.assertRaisesRegex(
+            WorkerDependencyInventoryError, "third_party_import_unmapped:requests"
+        ):
+            self._validate(self._graph_with("import requests\n"))
+        # A mapped distribution whose review says "not for the Worker".
+        classification = json.loads(
+            (PHASE39_ROOT / "worker-dependency-classification.json").read_bytes()
+        )
+        for row in classification["classifications"]:
+            if row["name"] == "httpx":
+                row["classification"] = "NOT_REQUIRED_FOR_WORKER"
+        with self.assertRaisesRegex(
+            WorkerDependencyInventoryError, "reachable_dependency_excluded:httpx"
+        ):
+            self._validate(self._graph_with("import httpx\n"), classification)
+
+    def test_required_dependency_missing_from_declarations_fails_closed(self) -> None:
+        source = (PHASE39_ROOT / "worker-requirements.in").read_bytes()
+        without_bcrypt = b"\n".join(
+            line
+            for line in source.splitlines()
+            if not line.strip().lower().startswith(b"bcrypt")
+        )
+        graph = self._graph_with("from app.tasks.worker_support import run_task\n")
+        with self.assertRaisesRegex(
+            WorkerDependencyInventoryError, "required_dependency_not_declared:bcrypt"
+        ):
+            self._validate(graph, requirements=without_bcrypt)
+
+    def test_unresolved_and_missing_dynamic_imports_fail_closed(self) -> None:
+        unresolved = self._graph_with(
+            "import importlib\n"
+            "def load(name):\n    return importlib.import_module(name)\n"
+        )
+        with self.assertRaisesRegex(
+            WorkerDependencyInventoryError, "dynamic_import_unresolved"
+        ):
+            self._validate(unresolved)
+        missing = self._graph_with(
+            "import importlib\nimportlib.import_module('app.tasks.absent')\n"
+        )
+        self.assertTrue(missing.dynamic_imports)
+        with self.assertRaisesRegex(
+            WorkerDependencyInventoryError, "dynamic_import_target_missing"
+        ):
+            self._validate(missing)
+
+    def test_graph_generation_is_deterministic(self) -> None:
+        self.assertEqual(
+            canonical_json_bytes(build_import_graph(REPOSITORY_ROOT).as_dict()),
+            canonical_json_bytes(build_import_graph(REPOSITORY_ROOT).as_dict()),
+        )
+
     def test_required_declarations_are_present_in_worker_source(self) -> None:
         ledger = json.loads(
             (PHASE39_ROOT / "worker-dependency-classification.json").read_bytes()
@@ -370,9 +492,15 @@ class WorkerDependencyResolutionTests(unittest.TestCase):
     def test_evidence_documents_are_canonical_and_digest_bound(self) -> None:
         graph_path = PHASE39_ROOT / "worker-import-graph.json"
         graph_bytes = graph_path.read_bytes()
+        committed_graph = json.loads(graph_bytes)
+        self.assertEqual(graph_bytes, canonical_json_bytes(committed_graph))
+        # P48-ARCH-05: the committed graph must keep its review surface current
+        # (imports, dynamic imports, external commands); internal topology is
+        # refreshed when an approval packet is built, which demands an exact
+        # match (test_phase39_p0b_runtime_resolution_approval_packet).
         self.assertEqual(
-            graph_bytes,
-            canonical_json_bytes(build_import_graph(REPOSITORY_ROOT).as_dict()),
+            import_graph_review_surface(committed_graph),
+            import_graph_review_surface(build_import_graph(REPOSITORY_ROOT).as_dict()),
         )
         ledger_path = PHASE39_ROOT / "worker-dependency-classification.json"
         ledger_bytes = ledger_path.read_bytes()

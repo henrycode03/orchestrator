@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 
 # ---------------------------------------------------------------------------
 # D1 — planning_verification exports
@@ -127,6 +129,54 @@ def test_looks_like_verification_only_task_negative_no_markers():
 
     assert not _looks_like_verification_only_task(
         "Build API endpoint", "implement REST API"
+    )
+
+
+# ---------------------------------------------------------------------------
+# D1/D2/D3 — ownership (P48-ARCH-05 replaces the planning_flow.py line gate)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("owner", "name"),
+    [
+        # ARCH-01 made the Plan Sanitizer the owner of synthesized checks.
+        ("planning.plan_sanitizer", "_python_exists_verification_command"),
+        ("planning.plan_sanitizer", "_python_file_contains_verification_command"),
+        ("phases.planning_verification", "_grep_quiet_verification_target"),
+        (
+            "phases.planning_verification",
+            "_commands_are_weak_expected_file_verification",
+        ),
+        (
+            "phases.planning_verification",
+            "_strengthen_weak_expected_file_verifications",
+        ),
+        ("phases.planning_knowledge", "_retrieve_knowledge"),
+        ("phases.planning_knowledge", "_log_knowledge_usage"),
+        ("phases.planning_knowledge", "_retrieve_validation_repair_knowledge"),
+        ("phases.planning_knowledge", "_looks_like_verification_only_task"),
+        ("phases.planning_support", "_finalize_planning_terminal_failure"),
+        ("phases.planning_support", "_finalize_planning_timeout_failure"),
+        ("phases.planning_support", "_last_plan_output_snippet"),
+        ("phases.planning_support", "_count_prior_failed_planning_executions"),
+    ],
+)
+def test_extracted_planning_responsibilities_keep_one_owner(owner, name):
+    """Each extracted helper is defined once, in its owner, and planning_flow
+    uses that definition instead of a copy."""
+
+    import importlib
+
+    from app.services.orchestration.phases import planning_flow
+
+    module = importlib.import_module(f"app.services.orchestration.{owner}")
+    function = getattr(module, name)
+    assert function.__module__ == module.__name__
+    if hasattr(planning_flow, name):
+        assert getattr(planning_flow, name) is function
+    assert f"def {name}(" not in Path(planning_flow.__file__).read_text(
+        encoding="utf-8"
     )
 
 

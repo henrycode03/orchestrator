@@ -213,8 +213,8 @@ def apply_replace_anchor_realignment(
 ) -> list[dict[str, Any]]:
     """Restore the file's own blank lines into legacy replace anchors, and report it.
 
-    Lives here rather than in ``planning_flow`` only because that module is
-    under a line-count extraction gate.
+    Placed here under the Phase 10T ``planning_flow`` line gate (retired by
+    P48-ARCH-05); its only caller is Planning.
     """
 
     plan, report = normalize_blank_line_divergent_replace_anchors(

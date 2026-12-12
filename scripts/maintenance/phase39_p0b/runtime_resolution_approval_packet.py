@@ -1,8 +1,9 @@
 """Offline source-review packet for Phase 39 P0B WP2B2.
 
-This module reads the WP2B1 source/evidence files only. It does not import the
-application, resolve distributions, access indexes, invoke subprocesses, or
-install/build packages.
+This module reads the WP2B1 source/evidence files and statically parses the
+Worker source to confirm the committed import graph is current. It does not
+import the application, resolve distributions, access indexes, invoke
+subprocesses, or install/build packages.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from scripts.maintenance.phase39_p0b.worker_dependency_resolution import (
+    WorkerDependencyInventoryError,
+    build_import_graph,
     semantic_digest_for_json,
     semantic_digest_for_requirements,
 )
@@ -180,6 +183,15 @@ def _source_inputs(root: Path) -> dict[str, Any]:
     graph, graph_bytes = _read_json(
         root, SOURCE_PATHS["import_graph"], "import_graph_json_invalid"
     )
+    # P48-ARCH-05: ordinary development keeps only the graph's review surface
+    # current, so the review boundary regenerates it and accepts only an exact
+    # match; a stale graph is never consumed as current evidence.
+    try:
+        current_graph = canonical_json_bytes(build_import_graph(root).as_dict())
+    except WorkerDependencyInventoryError as exc:
+        raise ApprovalPacketError("import_graph_generation_failed") from exc
+    if graph_bytes != current_graph:
+        raise ApprovalPacketError("import_graph_stale")
     inputs, inputs_bytes = _read_json(
         root, SOURCE_PATHS["resolution_inputs"], "resolution_inputs_json_invalid"
     )
